@@ -21,6 +21,7 @@ const {
   ipcMain,
   shell,
 } = require('electron');
+const { ElectronBlocker } = require('@ghostery/adblocker-electron');
 
 const { SyncplayEngine } = require('./engine');
 
@@ -45,6 +46,8 @@ let settings = { ...DEFAULT_SETTINGS };
 let win = null;
 let view = null;
 let engine = null;
+let blocker = null;
+let blockerReady = null;
 let viewBounds = { ...DEFAULT_VIEW_BOUNDS };
 let savedViewBounds = null;
 let fullscreen = false;
@@ -259,6 +262,43 @@ function sendToActiveFrame(channel, payload) {
   }
 }
 
+// ---------------------------------------------------------------------- adblock
+
+async function initBlocker() {
+  if (blockerReady) return blockerReady;
+  blockerReady = (async () => {
+    const cachePath = path.join(app.getPath('userData'), 'adblock-engine.bin');
+    try {
+      blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, {
+        path: cachePath,
+        read: fs.promises.readFile,
+        write: fs.promises.writeFile,
+      });
+      log('info', 'Adblocker ready');
+    } catch (err) {
+      blocker = null;
+      log('warn', `Adblocker unavailable: ${err.message}`);
+    }
+    return blocker;
+  })();
+  return blockerReady;
+}
+
+function enableBlockerForSession(ses) {
+  if (!ses) return;
+  const attach = (b) => {
+    if (!b) return;
+    try {
+      b.enableBlockingInSession(ses);
+      log('info', 'Adblocker enabled for webview session');
+    } catch (err) {
+      log('warn', `Adblocker attach failed: ${err.message}`);
+    }
+  };
+  if (blocker) attach(blocker);
+  else if (blockerReady) blockerReady.then(attach).catch(() => {});
+}
+
 // ------------------------------------------------------------------- window UI
 
 function createWindow() {
@@ -304,6 +344,7 @@ function createWindow() {
     },
   });
   win.contentView.addChildView(view);
+  enableBlockerForSession(view.webContents.session);
 
   // A normal Chrome UA avoids "unsupported browser" walls on video sites.
   try {
@@ -624,6 +665,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     loadSettings();
+    initBlocker();
     engine = new SyncplayEngine({ settings: engineSettings() });
     engine.setLeaderMode(settings.leaderMode);
 
