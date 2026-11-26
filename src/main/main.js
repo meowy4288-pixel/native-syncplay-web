@@ -299,6 +299,47 @@ function enableBlockerForSession(ses) {
   else if (blockerReady) blockerReady.then(attach).catch(() => {});
 }
 
+// ------------------------------------------------------------------- extensions
+
+let extensionReady = null;
+
+function findBuiltinExtension() {
+  const candidates = [
+    process.env.SYNCPLAY_EXTENSION_PATH,
+    path.join(app.getAppPath(), 'extensions', 'ubol'),
+    path.join(process.resourcesPath || '', 'extensions', 'ubol'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      const manifest = path.join(candidate, 'manifest.json');
+      if (fs.existsSync(manifest)) return candidate;
+    } catch {
+      /* ignore */
+    }
+  }
+  return null;
+}
+
+async function initBuiltinExtension(ses) {
+  if (extensionReady) return extensionReady;
+  extensionReady = (async () => {
+    const extPath = findBuiltinExtension();
+    if (!extPath) return null;
+    try {
+      const loader = ses.extensions && typeof ses.extensions.loadExtension === 'function'
+        ? ses.extensions.loadExtension.bind(ses.extensions)
+        : ses.loadExtension.bind(ses);
+      const ext = await loader(extPath, { allowFileAccess: true });
+      log('info', `Loaded extension: ${ext.name || path.basename(extPath)} (${ext.id})`);
+      return ext;
+    } catch (err) {
+      log('warn', `Extension load failed (${extPath}): ${err.message}`);
+      return null;
+    }
+  })();
+  return extensionReady;
+}
+
 // ------------------------------------------------------------------- window UI
 
 function createWindow() {
@@ -344,6 +385,7 @@ function createWindow() {
     },
   });
   win.contentView.addChildView(view);
+  initBuiltinExtension(view.webContents.session).catch(() => {});
   enableBlockerForSession(view.webContents.session);
 
   // A normal Chrome UA avoids "unsupported browser" walls on video sites.
