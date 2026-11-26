@@ -329,7 +329,9 @@ let extensionReady = null;
 function findBuiltinExtension() {
   const candidates = [
     process.env.SYNCPLAY_EXTENSION_PATH,
+    path.join(app.getAppPath(), 'extensions', 'uBlock0.chromium'),
     path.join(app.getAppPath(), 'extensions', 'ubol'),
+    path.join(process.resourcesPath || '', 'extensions', 'uBlock0.chromium'),
     path.join(process.resourcesPath || '', 'extensions', 'ubol'),
   ].filter(Boolean);
   for (const candidate of candidates) {
