@@ -308,8 +308,60 @@ window.addEventListener('pagehide', () => {
   }
 });
 
+// ------------------------------------------------------------------- ad cosmetic fallback
+// Ghostery handles network+cosmetic filtering, but some banner/DOM ads slip through.
+// This is a conservative fallback for common ad containers.
+const AD_CSS = `
+  ins.adsbygoogle, .adsbygoogle, [data-ad-slot], [data-ad-client],
+  iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
+  iframe[src*="googleadservices.com"], iframe[src*="adnxs.com"],
+  iframe[src*="amazon-adsystem.com"], iframe[src*="taboola.com"],
+  iframe[src*="outbrain.com"], iframe[src*="criteo"],
+  .ad-banner, .ad_banner, .ad-container, .ad_container,
+  .advertisement, .ad-wrapper, .ad_wrapper,
+  [id*="google_ads"], [id^="ad-slot"], [id^="ad_slot"],
+  [class^="ad-slot"], [class^="ad_slot"],
+  [data-google-query-id], [aria-label="Advertisement"],
+  ytd-display-ad-renderer, ytd-promoted-sparkles-web-renderer,
+  ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer,
+  #player-ads, #masthead-ad, .ytp-ad-module
+  { display: none !important; }
+`;
+
+function injectAdCss() {
+  try {
+    if (document.getElementById('sp-adblock-css')) return;
+    const style = document.createElement('style');
+    style.id = 'sp-adblock-css';
+    style.textContent = AD_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch { /* ignore */ }
+}
+
+function purgeAdIframes() {
+  try {
+    const selectors = [
+      'iframe[src*="doubleclick"]', 'iframe[src*="googlesyndication"]',
+      'iframe[src*="googleadservices"]', 'iframe[src*="adnxs"]',
+      'iframe[src*="taboola"]', 'iframe[src*="outbrain"]',
+    ].join(',');
+    for (const el of document.querySelectorAll(selectors)) {
+      if (el.dataset.spAdPurged) continue;
+      el.dataset.spAdPurged = '1';
+      el.remove();
+    }
+  } catch { /* ignore */ }
+}
+
+function startAdFallback() {
+  injectAdCss();
+  purgeAdIframes();
+  setInterval(() => { injectAdCss(); purgeAdIframes(); }, 2000);
+}
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', start, { once: true });
+  document.addEventListener('DOMContentLoaded', () => { start(); startAdFallback(); }, { once: true });
 } else {
   start();
+  startAdFallback();
 }

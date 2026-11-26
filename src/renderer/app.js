@@ -43,7 +43,13 @@ const els = {
   statFd: $('stat-fd'),
   statSeeks: $('stat-seeks'),
   statNudges: $('stat-nudges'),
+  statAdblock: $('stat-adblock'),
+  statAdblockEngine: $('stat-adblock-engine'),
   stallNote: $('stall-note'),
+  chatLog: $('chat-log'),
+  chatForm: $('chat-form'),
+  chatInput: $('chat-input'),
+  chatCount: $('chat-count'),
   log: $('log'),
   clearLog: $('btn-clear-log'),
   devtools: $('btn-devtools'),
@@ -241,6 +247,14 @@ els.clearLog.addEventListener('click', () => {
 });
 
 els.devtools.addEventListener('click', () => api.openDevTools());
+els.chatForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = els.chatInput.value.trim();
+  if (!text) return;
+  els.chatInput.value = '';
+  const r = await api.chatSend(text);
+  if (!r || !r.ok) showToast('Chat not sent (not connected?)', 'error');
+});
 els.newInstance.addEventListener('click', async () => {
   els.newInstance.disabled = true;
   try {
@@ -428,6 +442,9 @@ function renderEngine(engine) {
   setText(els.statFd, fmtMs(engine.ping.fd));
   setText(els.statSeeks, engine.stats.seeks);
   setText(els.statNudges, engine.stats.nudges);
+  const ab = latest && latest.adblock ? latest.adblock : null;
+  setText(els.statAdblock, ab ? String(ab.blocked || 0) : '—');
+  setText(els.statAdblockEngine, ab ? (ab.enabled ? (ab.engine || 'on') : 'off') : '—');
   els.stallNote.classList.toggle('hidden', !engine.stalled);
 
   if (engine.logged) {
@@ -449,12 +466,41 @@ function renderEngine(engine) {
   }
 }
 
+let chatSignature = '';
+
+function renderChat(engine) {
+  if (!engine) return;
+  const msgs = engine.chat || [];
+  const sig = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].at + msgs[msgs.length - 1].text : '');
+  if (sig === chatSignature) return;
+  chatSignature = sig;
+  els.chatLog.replaceChildren();
+  for (const m of msgs.slice(-100)) {
+    const line = document.createElement('div');
+    line.className = 'chat-line' + (m.local ? ' me' : '');
+    const time = document.createElement('span');
+    time.className = 'time';
+    const d = new Date(m.at || Date.now());
+    time.textContent = d.toTimeString().slice(0, 5);
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = (m.from || 'unknown') + ':';
+    const text = document.createElement('span');
+    text.textContent = m.text || '';
+    line.append(time, who, text);
+    els.chatLog.appendChild(line);
+  }
+  setText(els.chatCount, String(msgs.length));
+  els.chatLog.scrollTop = els.chatLog.scrollHeight;
+}
+
 function applyState(state) {
   latest = state;
   syncConfigFromState(state);
   renderNav(state.nav);
   if (state.settings && state.settings.sidebar === false) els.sidebar.classList.add('hidden');
   renderEngine(state.engine);
+  renderChat(state.engine);
   pushLayout();
 }
 
@@ -463,6 +509,13 @@ function applyState(state) {
 api.onState(applyState);
 api.onNav(renderNav);
 api.onLog(({ level, message }) => logLine(level, message));
+api.onChat((msg) => {
+  // state update will render; ensure scroll on live chat
+  if (latest && latest.engine) {
+    chatSignature = '';
+    renderChat({ ...latest.engine, chat: [...(latest.engine.chat || []), msg] });
+  }
+});
 api.onToast(({ kind, message }) => showToast(message, kind));
 api.onFullscreen(() => pushLayout());
 api.onFocusUrl(() => {

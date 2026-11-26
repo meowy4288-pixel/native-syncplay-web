@@ -172,6 +172,7 @@ class SyncplayEngine extends EventEmitter {
     this.seekCount = 0;
     this.nudgeCount = 0;
     this.leaderAnnounceTicks = 0;
+    this.chatMessages = [];
   }
 
   // ---------------------------------------------------------------- connection
@@ -209,6 +210,7 @@ class SyncplayEngine extends EventEmitter {
     this.leader = null;
     this.stall = { position: null, at: 0, stalled: false };
     this.lastFile = null;
+    this.chatMessages = [];
     this.emitState();
 
     const { host, port, tls: useTls } = this.settings;
@@ -563,25 +565,54 @@ class SyncplayEngine extends EventEmitter {
 
   handleChat(chat) {
     const text = typeof chat === 'string' ? chat : chat && chat.message;
-    if (typeof text !== 'string' || !text.startsWith('__sw__:')) return;
-    let payload;
-    try {
-      payload = JSON.parse(text.slice('__sw__:'.length));
-    } catch {
+    const from = typeof chat === 'object' && chat ? (chat.username || chat.name || null) : null;
+    if (typeof text !== 'string') return;
+
+    if (text.startsWith('__sw__:')) {
+      let payload;
+      try {
+        payload = JSON.parse(text.slice('__sw__:'.length));
+      } catch {
+        return;
+      }
+      if (!payload || payload.type !== 'sw-leader') return;
+      if (!this.leaderMode) return;
+      if (payload.action === 'set') {
+        this.leader = payload.target || null;
+      } else if (payload.action === 'claim') {
+        this.leader = payload.by || null;
+      } else if (payload.action === 'pass' && payload.target) {
+        this.leader = payload.target;
+      } else if (payload.action === 'release') {
+        if (this.leader === payload.by) this.leader = null;
+      }
+      this.emitState();
       return;
     }
-    if (!payload || payload.type !== 'sw-leader') return;
-    if (!this.leaderMode) return;
-    if (payload.action === 'set') {
-      this.leader = payload.target || null;
-    } else if (payload.action === 'claim') {
-      this.leader = payload.by || null;
-    } else if (payload.action === 'pass' && payload.target) {
-      this.leader = payload.target;
-    } else if (payload.action === 'release') {
-      if (this.leader === payload.by) this.leader = null;
-    }
+
+    const msg = {
+      at: Date.now(),
+      from: from || 'unknown',
+      text: text.slice(0, 500),
+      local: false,
+    };
+    this.chatMessages.push(msg);
+    if (this.chatMessages.length > 200) this.chatMessages.shift();
+    this.emit('chat', msg);
     this.emitState();
+  }
+
+  sendChat(text) {
+    if (!this.logged) return false;
+    const clean = String(text || '').trim().slice(0, 500);
+    if (!clean) return false;
+    this.send({ Chat: clean });
+    const msg = { at: Date.now(), from: this.settings.username, text: clean, local: true };
+    this.chatMessages.push(msg);
+    if (this.chatMessages.length > 200) this.chatMessages.shift();
+    this.emit('chat', msg);
+    this.emitState();
+    return true;
   }
 
   // ------------------------------------------------------------------- ping
@@ -974,6 +1005,7 @@ class SyncplayEngine extends EventEmitter {
         decision: this.lastDecision,
       },
       clientIgnore: this.clientIgnore,
+      chat: this.chatMessages.slice(-100),
     };
   }
 

@@ -170,6 +170,7 @@ function uiState() {
       ...settings,
       password: settings.password ? '***' : '',
     },
+    adblock: { ...adblockStats },
     platform: process.platform,
     versions: {
       app: app.getVersion(),
@@ -264,19 +265,36 @@ function sendToActiveFrame(channel, payload) {
 
 // ---------------------------------------------------------------------- adblock
 
+let adblockStats = { blocked: 0, allowed: 0, enabled: false, engine: 'none', ready: false };
+
+function resetAdblockStats() {
+  adblockStats = { blocked: 0, allowed: 0, enabled: false, engine: 'none', ready: false };
+}
+
 async function initBlocker() {
   if (blockerReady) return blockerReady;
   blockerReady = (async () => {
-    const cachePath = path.join(app.getPath('userData'), 'adblock-engine.bin');
+    const cachePath = path.join(app.getPath('userData'), 'adblock-engine-full.bin');
     try {
-      blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, {
+      blocker = await ElectronBlocker.fromPrebuiltFull(fetch, {
         path: cachePath,
         read: fs.promises.readFile,
         write: fs.promises.writeFile,
       });
-      log('info', 'Adblocker ready');
+      blocker.on('request-blocked', () => {
+        adblockStats.blocked += 1;
+        scheduleUiState();
+      });
+      blocker.on('request-allowed', () => {
+        adblockStats.allowed += 1;
+      });
+      adblockStats.ready = true;
+      adblockStats.engine = 'ghostery-full';
+      log('info', 'Adblocker ready (full lists)');
     } catch (err) {
       blocker = null;
+      adblockStats.ready = false;
+      adblockStats.engine = 'error';
       log('warn', `Adblocker unavailable: ${err.message}`);
     }
     return blocker;
@@ -285,18 +303,23 @@ async function initBlocker() {
 }
 
 function enableBlockerForSession(ses) {
-  if (!ses) return;
+  if (!ses) return Promise.resolve(false);
   const attach = (b) => {
-    if (!b) return;
+    if (!b) return false;
     try {
+      if (blocker && b === blocker && adblockStats.enabled) return true;
       b.enableBlockingInSession(ses);
+      adblockStats.enabled = true;
       log('info', 'Adblocker enabled for webview session');
+      return true;
     } catch (err) {
       log('warn', `Adblocker attach failed: ${err.message}`);
+      return false;
     }
   };
-  if (blocker) attach(blocker);
-  else if (blockerReady) blockerReady.then(attach).catch(() => {});
+  if (blocker) return Promise.resolve(attach(blocker));
+  if (blockerReady) return blockerReady.then(attach).catch(() => false);
+  return Promise.resolve(false);
 }
 
 // ------------------------------------------------------------------- extensions
@@ -385,8 +408,12 @@ function createWindow() {
     },
   });
   win.contentView.addChildView(view);
-  initBuiltinExtension(view.webContents.session).catch(() => {});
-  enableBlockerForSession(view.webContents.session);
+  const adblockReady = Promise.race([
+    initBuiltinExtension(view.webContents.session)
+      .catch(() => null)
+      .then(() => enableBlockerForSession(view.webContents.session)),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 
   // A normal Chrome UA avoids "unsupported browser" walls on video sites.
   try {
@@ -487,7 +514,9 @@ function createWindow() {
   });
 
   setViewBounds(viewBounds);
-  if (settings.lastUrl) navigate(settings.lastUrl);
+  adblockReady.catch(() => {}).then(() => {
+    if (settings.lastUrl) navigate(settings.lastUrl);
+  });
 
   win.on('resize', () => {
     if (fullscreen) {
@@ -620,6 +649,11 @@ function registerIpc() {
     return { ok: !!normalized };
   });
 
+  ipcMain.handle('sp:chat:send', (event, text) => {
+    const ok = engine ? engine.sendChat(text) : false;
+    return { ok };
+  });
+
   ipcMain.on('sp:layout', (event, bounds) => {
     if (!bounds || fullscreen) return;
     setViewBounds(bounds);
@@ -713,6 +747,7 @@ if (!gotLock) {
 
     engine.on('state', () => scheduleUiState());
     engine.on('log', ({ level, message }) => log(level, message));
+    engine.on('chat', (msg) => sendToUi('sp:chat', msg));
     engine.on('apply', (payload) => {
       if (!sendToActiveFrame('sp:player:apply', payload)) {
         log('warn', 'No active video to apply sync to');

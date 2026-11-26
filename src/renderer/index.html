@@ -122,8 +122,22 @@
             <div><span class="label">Delay</span><span id="stat-fd" class="value">—</span></div>
             <div><span class="label">Seeks</span><span id="stat-seeks" class="value">0</span></div>
             <div><span class="label">Nudges</span><span id="stat-nudges" class="value">0</span></div>
+            <div><span class="label">Blocked</span><span id="stat-adblock" class="value">—</span></div>
+            <div><span class="label">AB</span><span id="stat-adblock-engine" class="value">—</span></div>
           </div>
           <div id="stall-note" class="note hidden">Local player is buffering/stalled — holding reports.</div>
+        </section>
+
+        <section class="panel chat-panel">
+          <div class="panel-head">
+            <h2>Chat</h2>
+            <span id="chat-count" class="muted small">0</span>
+          </div>
+          <div id="chat-log" class="chat-log" aria-live="polite"></div>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" type="text" placeholder="Message room..." maxlength="500" autocomplete="off" />
+            <button type="submit" class="tiny">Send</button>
+          </form>
         </section>
 
         <section class="panel log-panel">

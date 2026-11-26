@@ -499,6 +499,49 @@ button.tiny {
   padding-bottom: 6px;
 }
 
+.chat-panel {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 120px;
+  max-height: 220px;
+}
+
+.chat-log {
+  flex: 1 1 auto;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.4;
+  background: #0a1017;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  padding: 6px 7px;
+  min-height: 60px;
+}
+
+.chat-line { margin: 0 0 4px; white-space: pre-wrap; word-break: break-word; }
+.chat-line .who { color: #7dd3fc; font-weight: 600; margin-right: 4px; }
+.chat-line.me .who { color: #86efac; }
+.chat-line .time { color: #55677e; margin-right: 4px; font-family: var(--mono); font-size: 10px; }
+
+.chat-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chat-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #0d141d;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  outline: none;
+}
+
+.chat-form input:focus { border-color: var(--accent); }
+
 .log {
   flex: 1 1 auto;
   overflow: auto;
