@@ -1,0 +1,657 @@
+'use strict';
+
+/**
+ * Electron host for the native Syncplay web client.
+ *
+ * Layout:
+ *   BrowserWindow (shell UI: toolbar, room panel, logs)
+ *     +-- WebContentsView (the actual website, sandboxed, no Node)
+ *
+ * The sync engine speaks Syncplay TCP directly; the page preload adapter is
+ * the only bridge to the embedded player.
+ */
+
+const path = require('node:path');
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  shell,
+} = require('electron');
+
+const { SyncplayEngine } = require('./engine');
+
+const DEFAULT_SETTINGS = {
+  host: 'syncplay.pl',
+  port: 8999,
+  tls: true,
+  room: 'syncplay-web',
+  username: 'kisa',
+  password: '',
+  rememberPassword: false,
+  leaderMode: false,
+  autoConnect: true,
+  lastUrl: '',
+  sidebar: true,
+  windowBounds: null,
+};
+
+const DEFAULT_VIEW_BOUNDS = { x: 0, y: 112, width: 1100, height: 640 };
+
+let settings = { ...DEFAULT_SETTINGS };
+let win = null;
+let view = null;
+let engine = null;
+let viewBounds = { ...DEFAULT_VIEW_BOUNDS };
+let savedViewBounds = null;
+let fullscreen = false;
+
+// frameKey -> { frame, sample, lastSeen, isTop }
+const frames = new Map();
+let activeFrameKey = null;
+let lastUiStateSentAt = 0;
+let uiStateTimer = null;
+let pendingUiState = false;
+
+// --------------------------------------------------------------------- settings
+
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function loadSettings() {
+  try {
+    const raw = fs.readFileSync(settingsPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    const merged = { ...DEFAULT_SETTINGS, ...parsed };
+    merged.port = Number(merged.port) || DEFAULT_SETTINGS.port;
+    merged.tls = !!merged.tls;
+    merged.leaderMode = !!merged.leaderMode;
+    merged.sidebar = merged.sidebar !== false;
+    if (!merged.rememberPassword) merged.password = '';
+    settings = merged;
+  } catch {
+    settings = { ...DEFAULT_SETTINGS };
+    if (profileName) {
+      settings.username = `kisa-${profileName.replace(/^dev-/, '').slice(0, 6)}`;
+    }
+  }
+}
+
+function saveSettings() {
+  const toSave = { ...settings };
+  if (!toSave.rememberPassword) toSave.password = '';
+  if (win && !win.isDestroyed() && !win.isMaximized() && !win.isFullScreen()) {
+    toSave.windowBounds = win.getBounds();
+  }
+  try {
+    fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+    fs.writeFileSync(settingsPath(), JSON.stringify(toSave, null, 2));
+  } catch (err) {
+    log('error', `Could not save settings: ${err.message}`);
+  }
+}
+
+function engineSettings() {
+  return {
+    host: settings.host,
+    port: settings.port,
+    tls: settings.tls,
+    room: settings.room,
+    username: settings.username,
+    password: settings.password,
+  };
+}
+
+// ------------------------------------------------------------------------- nav
+
+function normalizeUrl(input) {
+  let value = String(input || '').trim();
+  if (!value) return null;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) value = 'https://' + value;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function navSnapshot() {
+  if (!view) {
+    return { url: '', title: '', loading: false, canGoBack: false, canGoForward: false };
+  }
+  const wc = view.webContents;
+  return {
+    url: wc.getURL(),
+    title: wc.getTitle(),
+    loading: wc.isLoading(),
+    canGoBack: wc.navigationHistory.canGoBack(),
+    canGoForward: wc.navigationHistory.canGoForward(),
+  };
+}
+
+function sendNav() {
+  sendToUi('sp:nav', navSnapshot());
+}
+
+function navigate(input) {
+  const url = normalizeUrl(input);
+  if (!url || !view) return false;
+  settings.lastUrl = url;
+  saveSettings();
+  view.webContents.loadURL(url).catch((err) => log('error', `Navigation failed: ${err.message}`));
+  return true;
+}
+
+// -------------------------------------------------------------------- UI state
+
+function log(level, message) {
+  sendToUi('sp:log', { level, message, ts: Date.now() });
+}
+
+function sendToUi(channel, payload) {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send(channel, payload);
+}
+
+function uiState() {
+  return {
+    engine: engine ? engine.snapshot() : null,
+    nav: navSnapshot(),
+    settings: {
+      ...settings,
+      password: settings.password ? '***' : '',
+    },
+    platform: process.platform,
+    versions: {
+      app: app.getVersion(),
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+    },
+  };
+}
+
+function scheduleUiState() {
+  pendingUiState = true;
+  if (uiStateTimer) return;
+  const elapsed = Date.now() - lastUiStateSentAt;
+  const delay = Math.max(0, 120 - elapsed);
+  uiStateTimer = setTimeout(() => {
+    uiStateTimer = null;
+    if (!pendingUiState) return;
+    pendingUiState = false;
+    lastUiStateSentAt = Date.now();
+    sendToUi('sp:state', uiState());
+  }, delay);
+}
+
+// ------------------------------------------------------------------ page frames
+
+function scoreFrame(entry) {
+  const sample = entry.sample;
+  if (!sample || !sample.hasVideo) return -1;
+  let score = 0;
+  if (!sample.paused) score += 100;
+  if (sample.readyState >= 2) score += 10;
+  if (sample.duration > 0) score += 5;
+  score += Math.min((sample.area || 0) / 200000, 5);
+  if (entry.isTop) score += 1;
+  return score;
+}
+
+function pickActiveFrame() {
+  let bestKey = null;
+  let bestScore = -1;
+  for (const [key, entry] of frames) {
+    const score = scoreFrame(entry);
+    if (score > bestScore) {
+      bestScore = score;
+      bestKey = key;
+    }
+  }
+  if (bestKey !== activeFrameKey) {
+    activeFrameKey = bestKey;
+    if (engine) engine.playerDetached();
+    if (bestKey) log('info', `Active video frame: ${frames.get(bestKey).sample.title || bestKey}`);
+    scheduleUiState();
+  }
+}
+
+function pruneFrames() {
+  const cutoff = Date.now() - 8000;
+  let changed = false;
+  for (const [key, entry] of frames) {
+    if (entry.lastSeen < cutoff) {
+      frames.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) pickActiveFrame();
+}
+
+function clearFrames() {
+  frames.clear();
+  activeFrameKey = null;
+  if (engine) engine.playerDetached();
+  scheduleUiState();
+}
+
+function activeFrame() {
+  if (!activeFrameKey) return null;
+  return frames.get(activeFrameKey) || null;
+}
+
+function sendToActiveFrame(channel, payload) {
+  const entry = activeFrame();
+  if (!entry || !entry.frame) return false;
+  try {
+    entry.frame.send(channel, payload);
+    return true;
+  } catch {
+    frames.delete(activeFrameKey);
+    activeFrameKey = null;
+    return false;
+  }
+}
+
+// ------------------------------------------------------------------- window UI
+
+function createWindow() {
+  const bounds = settings.windowBounds || { width: 1280, height: 820 };
+
+  win = new BrowserWindow({
+    width: bounds.width || 1280,
+    height: bounds.height || 820,
+    x: bounds.x,
+    y: bounds.y,
+    minWidth: 900,
+    minHeight: 560,
+    backgroundColor: '#0b0f14',
+    title: profileName ? `Syncplay Web Client [${profileName}]` : 'Syncplay Web Client',
+    icon: path.join(__dirname, '..', 'renderer', 'icon.png'),
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'ui-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+
+  win.once('ready-to-show', () => win.show());
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.webContents.once('did-finish-load', () => {
+    if (settings.autoConnect && !engine.logged) engine.connect();
+  });
+
+  view = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'page-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required',
+      safeDialogs: true,
+    },
+  });
+  win.contentView.addChildView(view);
+
+  // A normal Chrome UA avoids "unsupported browser" walls on video sites.
+  try {
+    const ua = view.webContents
+      .getUserAgent()
+      .replace(/\sElectron\/[\d.]+/g, '')
+      .replace(/\ssyncplay-client\/[\d.]+/g, '')
+      .replace(/\sSyncplay Web Client\/[\d.]+/g, '');
+    view.webContents.setUserAgent(ua);
+  } catch {
+    /* ignore */
+  }
+
+  view.webContents.setWindowOpenHandler(({ url }) => {
+    if (normalizeUrl(url)) navigate(url);
+    return { action: 'deny' };
+  });
+
+  view.webContents.on('will-navigate', (event, url) => {
+    if (!normalizeUrl(url)) {
+      event.preventDefault();
+      log('warn', `Blocked navigation to ${url.slice(0, 80)}`);
+    }
+  });
+
+  view.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+    log('warn', 'Blocked <webview> attach');
+  });
+
+  view.webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) clearFrames();
+    sendNav();
+  });
+  view.webContents.on('did-navigate', () => {
+    sendNav();
+    scheduleUiState();
+  });
+  view.webContents.on('did-navigate-in-page', sendNav);
+  view.webContents.on('did-start-loading', sendNav);
+  view.webContents.on('did-stop-loading', () => {
+    sendNav();
+    scheduleUiState();
+  });
+  view.webContents.on('page-title-updated', () => {
+    sendNav();
+    scheduleUiState();
+  });
+  view.webContents.on('render-process-gone', (event, details) => {
+    log('error', `Page renderer gone: ${details.reason}`);
+  });
+  view.webContents.on('enter-html-full-screen', () => {
+    fullscreen = true;
+    savedViewBounds = { ...viewBounds };
+    const [width, height] = win.getContentSize();
+    setViewBounds({ x: 0, y: 0, width, height });
+    sendToUi('sp:fullscreen', true);
+  });
+  view.webContents.on('leave-html-full-screen', () => {
+    fullscreen = false;
+    if (savedViewBounds) setViewBounds(savedViewBounds);
+    savedViewBounds = null;
+    sendToUi('sp:fullscreen', false);
+  });
+
+  // Only allow fullscreen; deny geolocation, notifications, midi, etc.
+  view.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
+    callback(permission === 'fullscreen');
+  });
+  view.webContents.session.setPermissionCheckHandler((wc, permission) => permission === 'fullscreen');
+  view.webContents.session.setDisplayMediaRequestHandler((request, callback) => callback({}));
+
+  view.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const ctrl = input.control || input.meta;
+    if (ctrl && input.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      sendToUi('sp:focus-url');
+    } else if (ctrl && input.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      view.webContents.reload();
+    } else if (input.key === 'F5') {
+      event.preventDefault();
+      view.webContents.reload();
+    } else if (input.alt && input.key === 'Left') {
+      event.preventDefault();
+      if (view.webContents.navigationHistory.canGoBack()) view.webContents.navigationHistory.goBack();
+    } else if (input.alt && input.key === 'Right') {
+      event.preventDefault();
+      if (view.webContents.navigationHistory.canGoForward()) view.webContents.navigationHistory.goForward();
+    } else if (ctrl && input.shift && input.key.toLowerCase() === 'i') {
+      event.preventDefault();
+      view.webContents.openDevTools({ mode: 'detach' });
+    } else if (input.key === 'F11') {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
+
+  setViewBounds(viewBounds);
+  if (settings.lastUrl) navigate(settings.lastUrl);
+
+  win.on('resize', () => {
+    if (fullscreen) {
+      const [width, height] = win.getContentSize();
+      setViewBounds({ x: 0, y: 0, width, height });
+    }
+    scheduleUiState();
+  });
+  win.on('close', saveSettings);
+  win.on('closed', () => {
+    win = null;
+    view = null;
+  });
+}
+
+function setViewBounds(bounds) {
+  viewBounds = {
+    x: Math.max(0, Math.round(bounds.x || 0)),
+    y: Math.max(0, Math.round(bounds.y || 0)),
+    width: Math.max(0, Math.round(bounds.width || 0)),
+    height: Math.max(0, Math.round(bounds.height || 0)),
+  };
+  if (view && !view.webContents.isDestroyed()) view.setBounds(viewBounds);
+}
+
+// ----------------------------------------------------------------------- IPC
+
+function registerIpc() {
+  ipcMain.handle('sp:new-instance', () => {
+    const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    const args = [app.getAppPath(), `--profile=dev-${id}`];
+    // Preserve useful flags in dev.
+    for (const arg of process.argv.slice(1)) {
+      if (arg === '--no-sandbox') args.push(arg);
+    }
+    try {
+      const child = spawn(process.execPath, args, {
+        detached: true,
+        stdio: 'ignore',
+        env: process.env,
+      });
+      child.unref();
+      log('info', `Spawned dev instance profile dev-${id}`);
+      return { ok: true, profile: `dev-${id}` };
+    } catch (err) {
+      log('error', `Failed to spawn instance: ${err.message}`);
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('sp:get-state', () => uiState());
+
+  ipcMain.handle('sp:connect', (event, patch) => {
+    if (patch && typeof patch === 'object') {
+      settings = {
+        ...settings,
+        ...sanitizeSettingsPatch(patch),
+      };
+    }
+    saveSettings();
+    engine.updateSettings(engineSettings());
+    engine.setLeaderMode(settings.leaderMode);
+    engine.connect();
+    scheduleUiState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:disconnect', () => {
+    engine.disconnect();
+    scheduleUiState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:resync', () => {
+    engine.resync('manual');
+    scheduleUiState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:ready', (event, isReady) => {
+    engine.sendReady(!!isReady);
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:set-leader-mode', (event, enabled) => {
+    settings.leaderMode = !!enabled;
+    saveSettings();
+    engine.setLeaderMode(settings.leaderMode);
+    scheduleUiState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:leader', (event, action, target) => {
+    if (action === 'claim') engine.claimLeader();
+    else if (action === 'pass') engine.passLeader(target);
+    else if (action === 'release') engine.releaseLeader();
+    scheduleUiState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:navigate', (event, url) => ({ ok: navigate(url) }));
+
+  ipcMain.handle('sp:nav-action', (event, action) => {
+    if (!view) return { ok: false };
+    const history = view.webContents.navigationHistory;
+    if (action === 'back' && history.canGoBack()) history.goBack();
+    else if (action === 'forward' && history.canGoForward()) history.goForward();
+    else if (action === 'reload') view.webContents.reload();
+    else if (action === 'stop') view.webContents.stop();
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:save-settings', (event, patch) => {
+    if (patch && typeof patch === 'object') {
+      settings = { ...settings, ...sanitizeSettingsPatch(patch) };
+      saveSettings();
+      scheduleUiState();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:open-devtools', () => {
+    if (view) view.webContents.openDevTools({ mode: 'detach' });
+    return { ok: true };
+  });
+
+  ipcMain.handle('sp:open-external', (event, url) => {
+    const normalized = normalizeUrl(url);
+    if (normalized) shell.openExternal(normalized).catch(() => {});
+    return { ok: !!normalized };
+  });
+
+  ipcMain.on('sp:layout', (event, bounds) => {
+    if (!bounds || fullscreen) return;
+    setViewBounds(bounds);
+  });
+
+  // ---- page preload messages
+
+  ipcMain.on('sp:player:sample', (event, sample) => {
+    if (!sample || !sample.frameKey) return;
+    const frame = event.senderFrame;
+    if (!frame) return;
+    const existing = frames.get(sample.frameKey);
+    frames.set(sample.frameKey, {
+      frame,
+      sample,
+      lastSeen: Date.now(),
+      isTop: !!sample.isTop,
+    });
+    if (!existing || existing.sample?.hasVideo !== sample.hasVideo) pickActiveFrame();
+    if (sample.frameKey === activeFrameKey) engine.playerSample(sample);
+    pruneFrames();
+  });
+
+  ipcMain.on('sp:player:action', (event, action, sample) => {
+    if (!sample || sample.frameKey !== activeFrameKey) return;
+    engine.playerAction(action, sample);
+  });
+
+  ipcMain.on('sp:player:gone', (event, frameKey) => {
+    if (frameKey) frames.delete(frameKey);
+    pickActiveFrame();
+  });
+
+  ipcMain.on('sp:player:blocked', () => {
+    sendToUi('sp:toast', {
+      kind: 'warn',
+      message: 'The page blocked autoplay. Click the video once to enable synced playback.',
+    });
+  });
+
+  ipcMain.on('sp:player:log', (event, level, message) => {
+    if (typeof message === 'string') log(level || 'info', `[page] ${message}`);
+  });
+}
+
+function sanitizeSettingsPatch(patch) {
+  const out = {};
+  if (typeof patch.host === 'string' && patch.host.trim()) out.host = patch.host.trim();
+  if (patch.port !== undefined) {
+    const port = Number(patch.port);
+    if (Number.isInteger(port) && port > 0 && port < 65536) out.port = port;
+  }
+  if (patch.tls !== undefined) out.tls = !!patch.tls;
+  if (typeof patch.room === 'string' && patch.room.trim()) out.room = patch.room.trim();
+  if (typeof patch.username === 'string' && patch.username.trim()) out.username = patch.username.trim();
+  if (typeof patch.password === 'string') out.password = patch.password;
+  if (patch.rememberPassword !== undefined) out.rememberPassword = !!patch.rememberPassword;
+  if (patch.leaderMode !== undefined) out.leaderMode = !!patch.leaderMode;
+  if (patch.autoConnect !== undefined) out.autoConnect = !!patch.autoConnect;
+  if (patch.sidebar !== undefined) out.sidebar = !!patch.sidebar;
+  return out;
+}
+
+// ----------------------------------------------------------------------- init
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
+
+const profileArg = process.argv.find((a) => a.startsWith('--profile='));
+const profileName = profileArg ? profileArg.slice('--profile='.length).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+if (profileName) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'syncplay-client-profiles', profileName));
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    loadSettings();
+    engine = new SyncplayEngine({ settings: engineSettings() });
+    engine.setLeaderMode(settings.leaderMode);
+
+    engine.on('state', () => scheduleUiState());
+    engine.on('log', ({ level, message }) => log(level, message));
+    engine.on('apply', (payload) => {
+      if (!sendToActiveFrame('sp:player:apply', payload)) {
+        log('warn', 'No active video to apply sync to');
+      }
+    });
+
+    registerIpc();
+    createWindow();
+
+    setInterval(pruneFrames, 4000);
+    setInterval(scheduleUiState, 1000);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  app.on('before-quit', () => {
+    if (engine) engine.disconnect();
+    saveSettings();
+  });
+}

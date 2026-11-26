@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Syncplay Web Client</title>
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header id="chrome">
+      <div class="nav-row">
+        <div class="brand" title="Syncplay Web Client">
+          <span class="brand-mark">▶</span><span class="brand-text">Syncplay</span>
+        </div>
+        <div class="nav-buttons">
+          <button id="btn-back" class="icon" title="Back (Alt+Left)" disabled>‹</button>
+          <button id="btn-forward" class="icon" title="Forward (Alt+Right)" disabled>›</button>
+          <button id="btn-reload" class="icon" title="Reload (Ctrl+R)">⟳</button>
+        </div>
+        <form id="url-form" class="url-form" autocomplete="off">
+          <input
+            id="url-input"
+            type="text"
+            spellcheck="false"
+            placeholder="Paste a video page URL (https://…)"
+            aria-label="Page URL"
+          />
+          <button type="submit" class="primary">Go</button>
+        </form>
+        <div id="status-pill" class="pill idle" title="Connection status">offline</div>
+        <button id="btn-new-instance" class="icon" title="Open another instance (dev testing)">+</button>
+        <button id="btn-sidebar" class="icon" title="Toggle room panel">☰</button>
+      </div>
+
+      <div class="config-row">
+        <label class="field host-field">
+          <span>Server</span>
+          <input id="cfg-host" type="text" spellcheck="false" placeholder="syncplay.pl" />
+        </label>
+        <label class="field port-field">
+          <span>Port</span>
+          <input id="cfg-port" type="number" min="1" max="65535" placeholder="8999" />
+        </label>
+        <label class="check" title="Use TLS (STARTTLS, default public servers)">
+          <input id="cfg-tls" type="checkbox" />
+          <span>TLS</span>
+        </label>
+        <label class="field room-field">
+          <span>Room</span>
+          <input id="cfg-room" type="text" spellcheck="false" placeholder="syncplay-web" />
+        </label>
+        <label class="field user-field">
+          <span>Name</span>
+          <input id="cfg-user" type="text" spellcheck="false" placeholder="kisa" />
+        </label>
+        <label class="field pass-field">
+          <span>Password</span>
+          <input id="cfg-pass" type="password" spellcheck="false" placeholder="(optional)" />
+        </label>
+        <label class="check" title="Store password in the local settings file">
+          <input id="cfg-remember" type="checkbox" />
+          <span>Save pass</span>
+        </label>
+        <label class="check" title="Connect automatically on launch">
+          <input id="cfg-auto" type="checkbox" />
+          <span>Auto</span>
+        </label>
+        <button id="btn-connect" class="primary">Connect</button>
+        <button id="btn-ready" class="ghost" disabled title="Tell the room you are ready">Ready</button>
+        <button id="btn-resync" class="ghost" disabled title="Force-seek to the room position">Resync</button>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="view-slot" aria-label="Video page">
+        <div class="slot-placeholder">
+          <div class="slot-logo">▶</div>
+          <p>Load a video page above, then connect to a Syncplay room.</p>
+        </div>
+      </section>
+
+      <aside id="sidebar">
+        <div id="toast" class="toast hidden"></div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Room</h2>
+            <span id="room-name" class="muted">—</span>
+          </div>
+          <div id="users" class="users">
+            <p class="muted small">Not connected.</p>
+          </div>
+          <div class="leader-row">
+            <label class="check" title="Only the leader's play/pause/seek drives the room">
+              <input id="cfg-leader-mode" type="checkbox" />
+              <span>Leader mode</span>
+            </label>
+            <button id="btn-claim" class="tiny" disabled>Claim</button>
+            <button id="btn-release" class="tiny" disabled>Release</button>
+            <select id="leader-target" class="tiny-select" disabled></select>
+            <button id="btn-pass" class="tiny" disabled>Pass</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Playback</h2>
+            <span id="file-badge" class="badge hidden">different file</span>
+          </div>
+          <div id="file-name" class="file-name muted">No video detected</div>
+          <div class="grid">
+            <div><span class="label">Local</span><span id="stat-local" class="value">—</span></div>
+            <div><span class="label">Room</span><span id="stat-global" class="value">—</span></div>
+            <div><span class="label">Drift</span><span id="stat-drift" class="value">—</span></div>
+            <div><span class="label">Action</span><span id="stat-action" class="value">—</span></div>
+            <div><span class="label">RTT</span><span id="stat-rtt" class="value">—</span></div>
+            <div><span class="label">Delay</span><span id="stat-fd" class="value">—</span></div>
+            <div><span class="label">Seeks</span><span id="stat-seeks" class="value">0</span></div>
+            <div><span class="label">Nudges</span><span id="stat-nudges" class="value">0</span></div>
+          </div>
+          <div id="stall-note" class="note hidden">Local player is buffering/stalled — holding reports.</div>
+        </section>
+
+        <section class="panel log-panel">
+          <div class="panel-head">
+            <h2>Log</h2>
+            <div class="panel-actions">
+              <button id="btn-devtools" class="tiny" title="Open page DevTools">DevTools</button>
+              <button id="btn-clear-log" class="tiny">Clear</button>
+            </div>
+          </div>
+          <div id="log" class="log" aria-live="polite"></div>
+        </section>
+
+        <footer class="footer">
+          <span id="footer-status">Idle</span>
+          <span id="footer-error" class="error-text"></span>
+          <span class="spacer"></span>
+          <button id="btn-external" class="tiny" disabled title="Open the current page in your browser">Open</button>
+        </footer>
+      </aside>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
