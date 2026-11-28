@@ -3,6 +3,10 @@ dist/
 out/
 *.log
 .DS_Store
+packaging/
 
 # local extensions / experiments
 extensions/
+
+# Preprocessed renderer output (stylesheet maps, etc.)
+src/renderer/dist/

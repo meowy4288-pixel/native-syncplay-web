@@ -130,7 +130,7 @@ class SyncplayEngine extends EventEmitter {
       port: 8995,
       tls: false,
       room: 'syncplay-web',
-      username: 'kisa',
+      username: 'user-' + Math.random().toString(36).slice(2, 8),
       password: '',
       ...(options.settings || {}),
     };
@@ -568,6 +568,23 @@ class SyncplayEngine extends EventEmitter {
     const from = typeof chat === 'object' && chat ? (chat.username || chat.name || null) : null;
     if (typeof text !== 'string') return;
 
+    // If the server is echoing back a message we just sent locally, do not create a
+    // second chat entry for it. The local send already added a local:true entry with
+    // the same text+from; the server echo would otherwise produce an identical-looking
+    // second line in the renderer (the "typing alone looks like two people repeating
+    // the message" bug). Refresh the local entry's timestamp so its time stays current.
+    if (from && this.chatMessages.length) {
+      const now = Date.now();
+      const localHit = this.chatMessages.find(
+        (m) => m.local && m.text === text && m.from === from && now - (m.at || 0) < 8000
+      );
+      if (localHit) {
+        localHit.at = now;
+        this.emitState();
+        return;
+      }
+    }
+
     if (text.startsWith('__sw__:')) {
       let payload;
       try {
@@ -860,7 +877,7 @@ class SyncplayEngine extends EventEmitter {
   maybeSendFile() {
     if (!this.logged || !this.local) return;
     const readyState = this.local.readyState ?? 1;
-    if (readyState < 1) return; // wait for media metadata
+    if (readyState < 2) return; // wait for media metadata (real duration)
     const duration = Math.round((Number(this.local.duration) || 0) * 1000) / 1000;
     const name = (this.local.title || this.local.src || 'web-video').slice(0, 200);
     const key = `${name}|${duration}|${this.local.mediaKey}`;
@@ -875,7 +892,7 @@ class SyncplayEngine extends EventEmitter {
   sendCurrentFile() {
     if (!this.local) return;
     const readyState = this.local.readyState ?? 1;
-    if (readyState < 1) return;
+    if (readyState < 2) return;
     const duration = Math.round((Number(this.local.duration) || 0) * 1000) / 1000;
     const name = (this.local.title || this.local.src || 'web-video').slice(0, 200);
     this.lastFileKey = `${name}|${duration}|${this.local.mediaKey}`;

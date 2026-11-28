@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-theme="purple">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Syncplay Chat</title>
+    <link rel="stylesheet" href="fonts/fonts.css" />
+    <style>
+      :root {
+        --bg: #120f1e;
+        --surface: #1a1628;
+        --surface2: #231d35;
+        --line: #332b4a;
+        --fg: #f2effa;
+        --muted: #b3aac8;
+        --faint: #7f7698;
+        --signal: #b39dff;
+        --signal-soft: rgba(179,157,255,.14);
+        --r: 8px;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: var(--bg);
+        color: var(--fg);
+        font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
+      }
+      .wrap { height: 100%; display: flex; flex-direction: column; }
+      .head {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 10px 12px; border-bottom: 1px solid var(--line);
+        background: var(--surface); -webkit-app-region: drag;
+      }
+      .head h1 { margin: 0; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+      .meta { font-size: 11px; color: var(--faint); -webkit-app-region: no-drag; }
+      .log {
+        flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+      }
+      .line { font-size: 12px; line-height: 1.4; }
+      .who { color: var(--signal); font-weight: 600; margin-right: 6px; }
+      .text { color: var(--fg); word-break: break-word; }
+      .time { color: var(--faint); font-size: 10px; margin-right: 6px; }
+      .empty { color: var(--faint); font-size: 12px; padding: 8px 0; }
+      .form {
+        display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .input {
+        flex: 1; height: 34px; padding: 0 10px; border-radius: var(--r);
+        border: 1px solid var(--line); background: var(--surface2); color: var(--fg);
+        outline: none;
+      }
+      .input:focus { border-color: rgba(179,157,255,.45); box-shadow: 0 0 0 3px var(--signal-soft); }
+      .send {
+        height: 34px; padding: 0 12px; border-radius: var(--r); border: 1px solid rgba(179,157,255,.35);
+        background: var(--signal-soft); color: var(--fg); cursor: pointer; font-weight: 600;
+      }
+      .send:disabled { opacity: .5; cursor: default; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="head">
+        <h1>Room Chat</h1>
+        <div id="meta" class="meta">Not connected</div>
+      </div>
+      <div id="log" class="log"><div class="empty">No messages yet.</div></div>
+      <form id="form" class="form">
+        <input id="input" class="input" type="text" placeholder="Type a message..." autocomplete="off" />
+        <button id="send" class="send" type="submit">Send</button>
+      </form>
+    </div>
+    <script src="chat-window.js"></script>
+  </body>
+</html>

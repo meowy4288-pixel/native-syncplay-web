@@ -1,165 +1,310 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="purple">
   <head>
-    <meta charset="utf-8" />
+    <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'none'; font-src 'self' data:;"
     />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Syncplay Web Client</title>
     <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="fonts/fonts.css" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header id="chrome">
-      <div class="nav-row">
-        <div class="brand" title="Syncplay Web Client">
-          <span class="brand-mark">▶</span><span class="brand-text">Syncplay</span>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand" aria-label="Syncplay Web Client">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M9.5 8.5l5.5 3.5-5.5 3.5z" fill="currentColor"/></svg>
+          </span>
+          <span class="brand-name">Syncplay</span>
+          <span class="brand-rule" aria-hidden="true"></span>
         </div>
-        <div class="nav-buttons">
-          <button id="btn-back" class="icon" title="Back (Alt+Left)" disabled>‹</button>
-          <button id="btn-forward" class="icon" title="Forward (Alt+Right)" disabled>›</button>
-          <button id="btn-reload" class="icon" title="Reload (Ctrl+R)">⟳</button>
+
+        <div class="nav-controls">
+          <button id="nav-back" class="btn icon-btn" title="Back" aria-label="Back">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button id="nav-forward" class="btn icon-btn" title="Forward" aria-label="Forward">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="nav-reload" class="btn icon-btn" title="Reload" aria-label="Reload">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v6h-6"/></svg>
+          </button>
+          <button id="nav-clear" class="btn icon-btn" title="Remove video" aria-label="Remove video">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
         </div>
-        <form id="url-form" class="url-form" autocomplete="off">
-          <input
-            id="url-input"
-            type="text"
-            spellcheck="false"
-            placeholder="Paste a video page URL (https://…)"
-            aria-label="Page URL"
-          />
-          <button type="submit" class="primary">Go</button>
+
+        <form id="url-form" class="url-form">
+          <div class="url-wrap">
+            <svg class="url-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="url-input" type="text" placeholder="Paste a video URL or search…" spellcheck="false" autocomplete="off" />
+            <kbd class="url-kbd">Ctrl L</kbd>
+          </div>
+          <button type="submit" class="btn btn-primary">Go</button>
         </form>
-        <div id="status-pill" class="pill idle" title="Connection status">offline</div>
-        <button id="btn-new-instance" class="icon" title="Open another instance (dev testing)">+</button>
-        <button id="btn-sidebar" class="icon" title="Toggle room panel">☰</button>
-      </div>
 
-      <div class="config-row">
-        <label class="field host-field">
-          <span>Server</span>
-          <input id="cfg-host" type="text" spellcheck="false" placeholder="syncplay.pl" />
-        </label>
-        <label class="field port-field">
-          <span>Port</span>
-          <input id="cfg-port" type="number" min="1" max="65535" placeholder="8999" />
-        </label>
-        <label class="check" title="Use TLS (STARTTLS, default public servers)">
-          <input id="cfg-tls" type="checkbox" />
-          <span>TLS</span>
-        </label>
-        <label class="field room-field">
-          <span>Room</span>
-          <input id="cfg-room" type="text" spellcheck="false" placeholder="syncplay-web" />
-        </label>
-        <label class="field user-field">
-          <span>Name</span>
-          <input id="cfg-user" type="text" spellcheck="false" placeholder="kisa" />
-        </label>
-        <label class="field pass-field">
-          <span>Password</span>
-          <input id="cfg-pass" type="password" spellcheck="false" placeholder="(optional)" />
-        </label>
-        <label class="check" title="Store password in the local settings file">
-          <input id="cfg-remember" type="checkbox" />
-          <span>Save pass</span>
-        </label>
-        <label class="check" title="Connect automatically on launch">
-          <input id="cfg-auto" type="checkbox" />
-          <span>Auto</span>
-        </label>
-        <button id="btn-connect" class="primary">Connect</button>
-        <button id="btn-ready" class="ghost" disabled title="Tell the room you are ready">Ready</button>
-        <button id="btn-resync" class="ghost" disabled title="Force-seek to the room position">Resync</button>
-      </div>
-    </header>
-
-    <main id="main">
-      <section id="view-slot" aria-label="Video page">
-        <div class="slot-placeholder">
-          <div class="slot-logo">▶</div>
-          <p>Load a video page above, then connect to a Syncplay room.</p>
+        <div class="topbar-right">
+          <div id="status-pill" class="status-chip" data-state="idle" title="Connection status">
+            <span class="status-dot"></span>
+            <span class="status-text">Offline</span>
+            <span id="status-drift" class="status-drift"></span>
+          </div>
+          <button id="btn-settings" class="btn icon-btn" title="Settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1 1 0 0 0 .2 1.1l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.1-.2 1 1 0 0 0-.6.9V20a2 2 0 0 1-4 0v-.1a1 1 0 0 0-.7-.9 1 1 0 0 0-1.1.2l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1 1 0 0 0 .2-1.1 1 1 0 0 0-.9-.6H4a2 2 0 0 1 0-4h.1a1 1 0 0 0 .9-.7 1 1 0 0 0-.2-1.1l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1 1 0 0 0 1.1.2h.1a1 1 0 0 0 .6-.9V4a2 2 0 0 1 4 0v.1a1 1 0 0 0 .6.9 1 1 0 0 0 1.1-.2l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1 1 0 0 0-.2 1.1v.1a1 1 0 0 0 .9.6H20a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.9.6z"/></svg>
+          </button>
+          <button id="btn-new-instance" class="btn icon-btn" title="Open another instance" aria-label="New instance">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button id="btn-sidebar" class="btn icon-btn" title="Hide panel" aria-label="Toggle panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+          </button>
         </div>
-      </section>
+      </header>
 
-      <aside id="sidebar">
-        <div id="toast" class="toast hidden"></div>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Room</h2>
-            <span id="room-name" class="muted">—</span>
-          </div>
-          <div id="users" class="users">
-            <p class="muted small">Not connected.</p>
-          </div>
-          <div class="leader-row">
-            <label class="check" title="Only the leader's play/pause/seek drives the room">
-              <input id="cfg-leader-mode" type="checkbox" />
-              <span>Leader mode</span>
-            </label>
-            <button id="btn-claim" class="tiny" disabled>Claim</button>
-            <button id="btn-release" class="tiny" disabled>Release</button>
-            <select id="leader-target" class="tiny-select" disabled></select>
-            <button id="btn-pass" class="tiny" disabled>Pass</button>
-          </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Playback</h2>
-            <span id="file-badge" class="badge hidden">different file</span>
-          </div>
-          <div id="file-name" class="file-name muted">No video detected</div>
-          <div class="grid">
-            <div><span class="label">Local</span><span id="stat-local" class="value">—</span></div>
-            <div><span class="label">Room</span><span id="stat-global" class="value">—</span></div>
-            <div><span class="label">Drift</span><span id="stat-drift" class="value">—</span></div>
-            <div><span class="label">Action</span><span id="stat-action" class="value">—</span></div>
-            <div><span class="label">RTT</span><span id="stat-rtt" class="value">—</span></div>
-            <div><span class="label">Delay</span><span id="stat-fd" class="value">—</span></div>
-            <div><span class="label">Seeks</span><span id="stat-seeks" class="value">0</span></div>
-            <div><span class="label">Nudges</span><span id="stat-nudges" class="value">0</span></div>
-            <div><span class="label">Blocked</span><span id="stat-adblock" class="value">—</span></div>
-            <div><span class="label">AB</span><span id="stat-adblock-engine" class="value">—</span></div>
-          </div>
-          <div id="stall-note" class="note hidden">Local player is buffering/stalled — holding reports.</div>
-        </section>
-
-        <section class="panel chat-panel">
-          <div class="panel-head">
-            <h2>Chat</h2>
-            <span id="chat-count" class="muted small">0</span>
-          </div>
-          <div id="chat-log" class="chat-log" aria-live="polite"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" placeholder="Message room..." maxlength="500" autocomplete="off" />
-            <button type="submit" class="tiny">Send</button>
-          </form>
-        </section>
-
-        <section class="panel log-panel">
-          <div class="panel-head">
-            <h2>Log</h2>
-            <div class="panel-actions">
-              <button id="btn-devtools" class="tiny" title="Open page DevTools">DevTools</button>
-              <button id="btn-clear-log" class="tiny">Clear</button>
+      <div class="workspace">
+        <main class="stage">
+          <div id="stage-empty" class="stage-empty">
+            <div id="stage-three" class="stage-three" aria-hidden="true"></div>
+            <div class="stage-empty-copy">
+              <p class="stage-hint">Paste a video URL to begin</p>
+              <p class="stage-keys">
+                <kbd>Ctrl</kbd><kbd>L</kbd> address bar
+              </p>
             </div>
           </div>
-          <div id="log" class="log" aria-live="polite"></div>
-        </section>
+          <div id="view-slot" class="view-slot"></div>
+          <div id="chat-overlay" class="chat-overlay" aria-live="polite"></div>
+        </main>
 
-        <footer class="footer">
-          <span id="footer-status">Idle</span>
-          <span id="footer-error" class="error-text"></span>
-          <span class="spacer"></span>
-          <button id="btn-external" class="tiny" disabled title="Open the current page in your browser">Open</button>
-        </footer>
-      </aside>
-    </main>
+        <aside id="sidebar" class="sidebar">
+          <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" tabindex="0"></div>
 
-    <script src="app.js"></script>
+          <div class="sidebar-head">
+            <div class="sidebar-tabs" role="tablist" aria-label="Panels">
+              <button class="tab active" data-tab="room" role="tab" aria-selected="true" title="Room">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 5.6a3 3 0 0 1 0 5.6"/><path d="M17.5 14.4c1.9.5 3 2.1 3 4.1"/></svg>
+                <span class="tab-label">Room</span>
+              </button>
+              <button class="tab" data-tab="chat" role="tab" aria-selected="false" title="Chat">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5.5h16v11H9l-4 3.5v-3.5H4z"/></svg>
+                <span class="tab-label">Chat</span>
+                <span id="chat-count" class="tab-count">0</span>
+              </button>
+              <button class="tab" data-tab="info" role="tab" aria-selected="false" title="Info">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6v.8"/></svg>
+                <span class="tab-label">Info</span>
+              </button>
+            </div>
+            <button id="btn-rail" class="btn icon-btn btn-rail" title="Collapse to rail" aria-label="Collapse panel" aria-expanded="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 6l-6 6 6 6"/></svg>
+            </button>
+          </div>
+
+          <div class="tab-panels">
+            <section id="tab-room" class="tab-panel active">
+              <div class="panel-block">
+                <div class="block-head">
+                  <h2>Connection</h2>
+                  <div class="block-actions">
+                    <button id="btn-connect" class="btn btn-primary btn-sm">Connect</button>
+                    <button id="btn-disconnect" class="btn btn-ghost btn-sm" disabled>Disconnect</button>
+                  </div>
+                </div>
+
+                <div class="field-grid">
+                  <label class="field">
+                    <span>Server</span>
+                    <input id="cfg-host" type="text" placeholder="syncplay.pl" spellcheck="false" />
+                  </label>
+                  <label class="field field-port">
+                    <span>Port</span>
+                    <input id="cfg-port" type="number" min="1" max="65535" placeholder="8999" />
+                  </label>
+                  <label class="field">
+                    <span>Room</span>
+                    <input id="cfg-room" type="text" placeholder="syncplay-web" spellcheck="false" />
+                  </label>
+                  <label class="field">
+                    <span>Name</span>
+                    <input id="cfg-user" type="text" placeholder="username" spellcheck="false" />
+                  </label>
+                  <label class="field field-wide">
+                    <span>Password</span>
+                    <input id="cfg-pass" type="password" placeholder="Optional" autocomplete="off" />
+                  </label>
+                </div>
+                <div class="checks-row">
+                  <label class="check"><input id="cfg-tls" type="checkbox" /><span>TLS</span></label>
+                  <label class="check"><input id="cfg-auto" type="checkbox" /><span>Auto-connect</span></label>
+                  <label class="check"><input id="cfg-remember" type="checkbox" /><span>Save pass</span></label>
+                </div>
+                <div class="action-row">
+                  <button id="btn-ready" class="btn btn-ghost btn-sm" disabled>Ready</button>
+                  <button id="btn-resync" class="btn btn-ghost btn-sm" disabled>Resync</button></div>
+              </div>
+
+              <div class="panel-block">
+                <div class="block-head">
+                  <h2>Room</h2>
+                  <span id="room-name" class="head-meta">—</span>
+                </div>
+                <div id="users" class="users-list">
+                  <p class="empty-note">Not connected.</p>
+                </div>
+
+                <div class="leader-box">
+                  <div class="checks-row">
+                    <label class="check"><input id="cfg-leader-mode" type="checkbox" /><span>Leader mode</span></label>
+                  </div>
+                  <div class="leader-controls">
+                    <button id="btn-claim" class="btn btn-ghost btn-xs" disabled>Claim</button>
+                    <button id="btn-release" class="btn btn-ghost btn-xs" disabled>Release</button>
+                    <select id="leader-target" class="select-xs" disabled></select>
+                    <button id="btn-pass" class="btn btn-ghost btn-xs" disabled>Pass</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section id="tab-chat" class="tab-panel">
+              <div class="panel-block chat-block">
+                <div class="block-head">
+                  <h2>Chat</h2>
+                  <span class="head-meta">Room messages</span>
+                </div>
+                <div id="chat-log" class="chat-log" aria-live="polite"></div>
+                <form id="chat-form" class="chat-form">
+                  <input id="chat-input" type="text" placeholder="Send a message…" maxlength="500" autocomplete="off" />
+                  <button type="submit" class="btn btn-primary btn-sm">Send</button>
+                </form>
+              </div>
+            </section>
+
+            <section id="tab-info" class="tab-panel">
+              <div class="panel-block">
+                <div class="block-head">
+                  <h2>Playback</h2>
+                  <span id="file-badge" class="badge hidden">different file</span>
+                </div>
+                <div id="file-name" class="file-name muted">No video detected</div>
+
+                <div class="readout">
+                  <div class="gauge" id="drift-gauge" data-sync="off">
+                    <svg viewBox="0 0 120 96" aria-hidden="true">
+                      <path class="gauge-track" d="M18 74A42 42 0 0 1 102 74" />
+                      <g class="gauge-ticks">
+                        <line x1="18" y1="74" x2="24" y2="74" transform="rotate(-90 60 74)" />
+                        <line x1="18" y1="74" x2="24" y2="74" transform="rotate(-45 60 74)" />
+                        <line x1="18" y1="74" x2="24" y2="74" transform="rotate(0 60 74)" />
+                        <line x1="18" y1="74" x2="24" y2="74" transform="rotate(45 60 74)" />
+                        <line x1="18" y1="74" x2="24" y2="74" transform="rotate(90 60 74)" />
+                      </g>
+                      <g id="gauge-needle" class="gauge-needle">
+                        <line x1="60" y1="74" x2="60" y2="38" />
+                      </g>
+                      <circle class="gauge-pivot" cx="60" cy="74" r="3.2" />
+                    </svg>
+                    <div class="gauge-readout">
+                      <span id="gauge-value" class="gauge-value">0.00</span>
+                      <span class="gauge-unit">s</span>
+                    </div>
+                    <div class="gauge-label">drift</div>
+                  </div>
+
+                  <div class="spark">
+                    <div class="spark-head">
+                      <span class="spark-title">RTT</span>
+                      <span id="spark-now" class="spark-now">—</span>
+                    </div>
+                    <svg id="spark-svg" class="spark-svg" viewBox="0 0 100 34" preserveAspectRatio="none" aria-hidden="true">
+                      <polyline id="spark-line" points="" />
+                      <circle id="spark-dot" cx="-10" cy="-10" r="1.4" />
+                    </svg>
+                    <div class="spark-foot">
+                      <span>last 60s</span>
+                      <span id="spark-min">—</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="stats-table">
+                  <div class="stat"><span class="stat-label">Local</span><span id="stat-local" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">Global</span><span id="stat-global" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">Drift</span><span id="stat-drift" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">Action</span><span id="stat-action" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">RTT</span><span id="stat-rtt" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">Delay</span><span id="stat-fd" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">Seeks</span><span id="stat-seeks" class="stat-value">0</span></div>
+                  <div class="stat"><span class="stat-label">Nudges</span><span id="stat-nudges" class="stat-value">0</span></div>
+                  <div class="stat"><span class="stat-label">Blocked</span><span id="stat-adblock" class="stat-value">—</span></div>
+                  <div class="stat"><span class="stat-label">AB</span><span id="stat-adblock-engine" class="stat-value">—</span></div>
+                </div>
+                <div id="stall-note" class="notice hidden">Local player is buffering/stalled — holding reports.</div>
+              </div>
+
+              <div class="panel-block log-block">
+                <div class="block-head">
+                  <h2>Log</h2>
+                  <div class="block-actions">
+                    <button id="btn-devtools" class="btn btn-ghost btn-xs">DevTools</button>
+                    <button id="btn-clear-log" class="btn btn-ghost btn-xs">Clear</button>
+                  </div>
+                </div>
+                <div id="log" class="log" aria-live="polite"></div>
+              </div>
+
+              <div class="panel-block footer-block">
+                <div class="footer-status-row">
+                  <span id="footer-status" class="footer-status">Idle</span>
+                  <button id="btn-external" class="btn btn-ghost btn-xs" disabled>Open in browser</button>
+                </div>
+                <div id="footer-error" class="error-text"></div>
+              </div>
+            </section>
+          </div>
+        </aside>
+      </div>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-label="Settings" aria-hidden="true">
+        <div class="settings-card">
+          <div class="settings-head">
+            <h2>Settings</h2>
+            <button id="btn-settings-close" class="btn icon-btn" aria-label="Close settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-label">Theme</div>
+            <div class="theme-options" role="radiogroup" aria-label="Theme">
+              <button class="theme-option" data-theme="purple">Purple</button>
+              <button class="theme-option" data-theme="dark">Dark</button>
+              <button class="theme-option" data-theme="light">Light</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-label">Chat</div>
+            <div class="settings-row">
+              <div class="settings-row-copy">
+                <div class="settings-row-title">Detached chat window</div>
+                <div class="settings-row-desc">Open a small always-on-top chat window for room chat.</div>
+              </div>
+              <button id="btn-chat-window" class="btn btn-ghost btn-sm" type="button">Open</button>
+            </div>
+          </div>
+
+
+        </div>
+      </div>
+    </div>
+
+    <script src="dist/app.js"></script>
   </body>
 </html>

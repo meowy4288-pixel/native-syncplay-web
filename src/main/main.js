@@ -30,7 +30,7 @@ const DEFAULT_SETTINGS = {
   port: 8999,
   tls: true,
   room: 'syncplay-web',
-  username: 'kisa',
+  username: 'user-' + Math.random().toString(36).slice(2, 8),
   password: '',
   rememberPassword: false,
   leaderMode: false,
@@ -38,6 +38,7 @@ const DEFAULT_SETTINGS = {
   lastUrl: '',
   sidebar: true,
   windowBounds: null,
+  theme: 'purple',
 };
 
 const DEFAULT_VIEW_BOUNDS = { x: 0, y: 112, width: 1100, height: 640 };
@@ -45,6 +46,7 @@ const DEFAULT_VIEW_BOUNDS = { x: 0, y: 112, width: 1100, height: 640 };
 let settings = { ...DEFAULT_SETTINGS };
 let win = null;
 let view = null;
+let chatWin = null;
 let engine = null;
 let blocker = null;
 let blockerReady = null;
@@ -74,12 +76,13 @@ function loadSettings() {
     merged.tls = !!merged.tls;
     merged.leaderMode = !!merged.leaderMode;
     merged.sidebar = merged.sidebar !== false;
+    merged.theme = ['light', 'dark', 'purple'].includes(merged.theme) ? merged.theme : 'purple';
     if (!merged.rememberPassword) merged.password = '';
     settings = merged;
   } catch {
     settings = { ...DEFAULT_SETTINGS };
     if (profileName) {
-      settings.username = `kisa-${profileName.replace(/^dev-/, '').slice(0, 6)}`;
+      settings.username = `user-${profileName.replace(/^dev-/, '').slice(0, 8)}`;
     }
   }
 }
@@ -114,6 +117,7 @@ function engineSettings() {
 function normalizeUrl(input) {
   let value = String(input || '').trim();
   if (!value) return null;
+  if (value === 'about:blank') return 'about:blank';
   if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) value = 'https://' + value;
   try {
     const url = new URL(value);
@@ -145,7 +149,7 @@ function sendNav() {
 function navigate(input) {
   const url = normalizeUrl(input);
   if (!url || !view) return false;
-  settings.lastUrl = url;
+  settings.lastUrl = url === 'about:blank' ? '' : url;
   saveSettings();
   view.webContents.loadURL(url).catch((err) => log('error', `Navigation failed: ${err.message}`));
   return true;
@@ -158,8 +162,12 @@ function log(level, message) {
 }
 
 function sendToUi(channel, payload) {
-  if (!win || win.isDestroyed()) return;
-  win.webContents.send(channel, payload);
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+  if (chatWin && !chatWin.isDestroyed()) {
+    chatWin.webContents.send(channel, payload);
+  }
 }
 
 function uiState() {
@@ -377,7 +385,7 @@ function createWindow() {
     y: bounds.y,
     minWidth: 900,
     minHeight: 560,
-    backgroundColor: '#0b0f14',
+    backgroundColor: '#0f1318',
     title: profileName ? `Syncplay Web Client [${profileName}]` : 'Syncplay Web Client',
     icon: path.join(__dirname, '..', 'renderer', 'icon.png'),
     show: false,
@@ -395,6 +403,7 @@ function createWindow() {
   win.webContents.once('did-finish-load', () => {
     if (settings.autoConnect && !engine.logged) engine.connect();
   });
+
 
   view = new WebContentsView({
     webPreferences: {
@@ -438,6 +447,13 @@ function createWindow() {
     if (!normalizeUrl(url)) {
       event.preventDefault();
       log('warn', `Blocked navigation to ${url.slice(0, 80)}`);
+    }
+  });
+
+  view.webContents.on('will-redirect', (event, url) => {
+    if (!normalizeUrl(url)) {
+      event.preventDefault();
+      log('warn', `Blocked redirect to ${url.slice(0, 80)}`);
     }
   });
 
@@ -529,10 +545,67 @@ function createWindow() {
   });
   win.on('close', saveSettings);
   win.on('closed', () => {
+    if (chatWin && !chatWin.isDestroyed()) chatWin.close();
+    chatWin = null;
     win = null;
     view = null;
   });
 }
+
+function chatWindowState() {
+  return { open: !!(chatWin && !chatWin.isDestroyed()) };
+}
+
+function createChatWindow() {
+  if (chatWin && !chatWin.isDestroyed()) {
+    chatWin.focus();
+    return chatWin;
+  }
+  chatWin = new BrowserWindow({
+    width: 420,
+    height: 520,
+    minWidth: 300,
+    minHeight: 320,
+    backgroundColor: '#13101f',
+    title: 'Syncplay Chat',
+    parent: win || undefined,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'ui-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  chatWin.loadFile(path.join(__dirname, '..', 'renderer', 'chat-window.html'));
+  chatWin.webContents.once('did-finish-load', () => {
+    if (chatWin && !chatWin.isDestroyed()) {
+      chatWin.webContents.send('sp:state', uiState());
+    }
+  });
+  chatWin.on('closed', () => {
+    chatWin = null;
+    sendToUi('sp:chat-window-state', chatWindowState());
+  });
+  sendToUi('sp:chat-window-state', chatWindowState());
+  return chatWin;
+}
+
+function closeChatWindow() {
+  if (chatWin && !chatWin.isDestroyed()) chatWin.close();
+  chatWin = null;
+  sendToUi('sp:chat-window-state', chatWindowState());
+}
+
+function toggleChatWindow() {
+  if (chatWin && !chatWin.isDestroyed()) closeChatWindow();
+  else createChatWindow();
+}
+
+let viewHidden = false;
 
 function setViewBounds(bounds) {
   viewBounds = {
@@ -541,7 +614,20 @@ function setViewBounds(bounds) {
     width: Math.max(0, Math.round(bounds.width || 0)),
     height: Math.max(0, Math.round(bounds.height || 0)),
   };
-  if (view && !view.webContents.isDestroyed()) view.setBounds(viewBounds);
+  if (view && !view.webContents.isDestroyed() && !viewHidden) view.setBounds(viewBounds);
+}
+
+function setViewHidden(hidden) {
+  viewHidden = !!hidden;
+  if (!view || view.webContents.isDestroyed()) return;
+  if (viewHidden) {
+    view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  } else if (fullscreen && win && !win.isDestroyed()) {
+    const [width, height] = win.getContentSize();
+    setViewBounds({ x: 0, y: 0, width, height });
+  } else {
+    view.setBounds(viewBounds);
+  }
 }
 
 // ----------------------------------------------------------------------- IPC
@@ -645,6 +731,24 @@ function registerIpc() {
     return { ok: true };
   });
 
+  ipcMain.handle('sp:chat-window:toggle', () => {
+    toggleChatWindow();
+    return chatWindowState();
+  });
+  ipcMain.handle('sp:chat-window:open', () => {
+    createChatWindow();
+    return chatWindowState();
+  });
+  ipcMain.handle('sp:chat-window:close', () => {
+    closeChatWindow();
+    return chatWindowState();
+  });
+  ipcMain.handle('sp:chat-window:state', () => chatWindowState());
+  ipcMain.handle('sp:set-view-hidden', (event, hidden) => {
+    setViewHidden(!!hidden);
+    return { ok: true };
+  });
+
   ipcMain.handle('sp:open-external', (event, url) => {
     const normalized = normalizeUrl(url);
     if (normalized) shell.openExternal(normalized).catch(() => {});
@@ -716,6 +820,7 @@ function sanitizeSettingsPatch(patch) {
   if (patch.leaderMode !== undefined) out.leaderMode = !!patch.leaderMode;
   if (patch.autoConnect !== undefined) out.autoConnect = !!patch.autoConnect;
   if (patch.sidebar !== undefined) out.sidebar = !!patch.sidebar;
+  if (['light', 'dark', 'purple'].includes(patch.theme)) out.theme = patch.theme;
   return out;
 }
 

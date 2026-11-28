@@ -6,18 +6,21 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "start": "electron .",
-    "start:debug": "electron . --dev",
+    "build:renderer": "node scripts/build-renderer.mjs",
+    "watch:renderer": "node scripts/build-renderer.mjs --watch --dev",
+    "start": "npm run build:renderer && electron .",
+    "start:debug": "npm run build:renderer -- --dev && electron . --dev",
     "test": "node --test test/*.test.js",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "pack": "npm run build:renderer && electron-builder --dir",
+    "dist": "npm run build:renderer && electron-builder"
   },
   "devDependencies": {
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
   },
   "build": {
-    "appId": "dev.syncplay.webclient",
+    "appId": "app.syncplay-web-client",
     "productName": "Syncplay Web Client",
     "files": [
       "src/**/*",
@@ -42,6 +45,7 @@
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
-    "cross-fetch": "^4.1.0"
+    "cross-fetch": "^4.1.0",
+    "three": "^0.187.0"
   }
 }
