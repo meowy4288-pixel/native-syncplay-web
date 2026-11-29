@@ -558,6 +558,8 @@ function chatWindowState() {
 
 function createChatWindow() {
   if (chatWin && !chatWin.isDestroyed()) {
+    if (chatWin.isMinimized()) chatWin.restore();
+    chatWin.show();
     chatWin.focus();
     return chatWin;
   }
@@ -568,7 +570,6 @@ function createChatWindow() {
     minHeight: 320,
     backgroundColor: '#13101f',
     title: 'Syncplay Chat',
-    parent: win || undefined,
     alwaysOnTop: true,
     skipTaskbar: false,
     autoHideMenuBar: true,
@@ -601,8 +602,18 @@ function closeChatWindow() {
 }
 
 function toggleChatWindow() {
-  if (chatWin && !chatWin.isDestroyed()) closeChatWindow();
-  else createChatWindow();
+  if (chatWin && !chatWin.isDestroyed()) {
+    if (chatWin.isMinimized() || !chatWin.isVisible()) {
+      chatWin.restore();
+      chatWin.show();
+      chatWin.focus();
+      sendToUi('sp:chat-window-state', chatWindowState());
+    } else {
+      closeChatWindow();
+    }
+  } else {
+    createChatWindow();
+  }
 }
 
 let viewHidden = false;

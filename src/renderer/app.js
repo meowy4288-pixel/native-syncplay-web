@@ -526,13 +526,41 @@ import { mountThree, unmountThree, resizeThree, setThreeTheme } from './three-st
     els.chatLog.scrollTop = els.chatLog.scrollHeight;
   }
 
-  // The authoritative chat source is engine.chat, rendered by renderChat(state.engine)
-  // on each sp:state snapshot. The sp:chat fast-path used to append live; that caused
-  // duplicates when the server echoed a locally-sent message back (two state snapshots,
-  // each containing the message once). Keep the subscription so we still react instantly,
-  // but do not append here — the next sp:state renderChat will already include it.
+  // Fast-path: append immediately for responsiveness, with dedupe.
   function appendLiveChat(msg) {
-    // no-op: authoritative renderChat(state.engine) is the only writer now.
+    if (!msg) return;
+    const key = chatAppendKey(msg);
+    if (key && key === chatOverlayLastKey) return;
+    // Append to sidebar log
+    if (els.chatLog) {
+      const empty = els.chatLog.querySelector('.empty-note');
+      if (empty) empty.remove();
+      const line = document.createElement('div');
+      line.className = 'chat-line' + (msg.local ? ' me' : '');
+      const time = document.createElement('span');
+      time.className = 'time';
+      const d = new Date(msg.at || Date.now());
+      time.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+      const who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = (msg.from || 'unknown') + ':';
+      const text = document.createElement('span');
+      text.className = 'text';
+      text.textContent = msg.text || '';
+      line.append(time, who, text);
+      els.chatLog.appendChild(line);
+      while (els.chatLog.childNodes.length > 200) els.chatLog.removeChild(els.chatLog.firstChild);
+      els.chatLog.scrollTop = els.chatLog.scrollHeight;
+      const count = Number((els.chatCount && els.chatCount.textContent) || '0') || 0;
+      setText(els.chatCount, String(count + 1));
+    }
+    // Overlay
+    if (chatOverlayReady) {
+      pushChatOverlay(msg);
+      chatOverlayLastKey = key;
+    }
+    // Keep renderChat from redoing full work if state arrives with same last msg
+    // (it will still correct on next real change).
   }
 
   function renderNav(nav) {
