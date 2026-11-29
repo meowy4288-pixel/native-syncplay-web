@@ -10,6 +10,7 @@ passing. The app speaks Syncplay directly and controls the page's video through 
 small sandboxed preload adapter.
 
 - **Ad/tracker blocking** is enabled in the embedded webview (`@ghostery/adblocker-electron`, cached engine in `userData`). See [ADBLOCKING.md](ADBLOCKING.md) for setup, optional local uBlock extension testing, and limitations.
+- **Third-party notices/credits**: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependencies, fonts, assets, Syncplay/service notes, and release checklist.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
