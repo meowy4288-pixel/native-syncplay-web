@@ -9,7 +9,7 @@ extension, no WebSocket↔TCP bridge, no service worker, and no extension messag
 passing. The app speaks Syncplay directly and controls the page's video through a
 small sandboxed preload adapter.
 
-- **Ad/tracker blocking** is enabled in the embedded webview (`@ghostery/adblocker-electron`, cached engine in `userData`).
+- **Ad/tracker blocking** is enabled in the embedded webview (`@ghostery/adblocker-electron`, cached engine in `userData`). See [ADBLOCKING.md](ADBLOCKING.md) for setup, optional local uBlock extension testing, and limitations.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
