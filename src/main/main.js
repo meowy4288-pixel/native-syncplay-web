@@ -47,6 +47,8 @@ let settings = { ...DEFAULT_SETTINGS };
 let win = null;
 let view = null;
 let chatWin = null;
+let chatDotWin = null;
+let chatUnread = 0;
 let engine = null;
 let blocker = null;
 let blockerReady = null;
@@ -543,10 +545,14 @@ function createWindow() {
     }
     scheduleUiState();
   });
+  win.on('minimize', () => { if (chatDotWin && !chatDotWin.isDestroyed()) chatDotWin.hide(); });
+  win.on('restore', () => { if (chatDotWin && !chatDotWin.isDestroyed()) chatDotWin.showInactive(); });
+  win.on('show', () => { if (chatDotWin && !chatDotWin.isDestroyed()) chatDotWin.showInactive(); });
   win.on('close', saveSettings);
   win.on('closed', () => {
     if (chatWin && !chatWin.isDestroyed()) chatWin.close();
     chatWin = null;
+    closeChatDotWindow();
     win = null;
     view = null;
   });
@@ -595,10 +601,143 @@ function createChatWindow() {
   return chatWin;
 }
 
+function chatDotState() {
+  const chatOpen = !!(chatWin && !chatWin.isDestroyed() && chatWin.isVisible() && !chatWin.isMinimized());
+  return { unread: chatUnread, chatOpen };
+}
+
+function sendChatDotState() {
+  const state = chatDotState();
+  sendToUi('sp:chat-unread', state);
+  if (chatDotWin && !chatDotWin.isDestroyed()) {
+    chatDotWin.webContents.send('sp:chat-unread', state);
+  }
+}
+
+function clearChatUnread() {
+  if (chatUnread === 0) {
+    sendChatDotState();
+    return;
+  }
+  chatUnread = 0;
+  sendChatDotState();
+}
+
+function markChatUnread() {
+  const chatOpen = !!(chatWin && !chatWin.isDestroyed() && chatWin.isVisible() && !chatWin.isMinimized() && chatWin.isFocused());
+  if (chatOpen) return;
+  chatUnread += 1;
+  sendChatDotState();
+}
+
+function getChatDotBounds() {
+  const { screen } = require('electron');
+  const parent = win && !win.isDestroyed() ? win : null;
+  const display = parent ? screen.getDisplayMatching(parent.getBounds()) : screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const size = 56;
+  const margin = 20;
+  return {
+    width: size,
+    height: size,
+    x: Math.round(area.x + area.width - size - margin),
+    y: Math.round(area.y + area.height - size - margin),
+  };
+}
+
+function createChatDotWindow() {
+  if (chatDotWin && !chatDotWin.isDestroyed()) return chatDotWin;
+  const bounds = getChatDotBounds();
+  chatDotWin = new BrowserWindow({
+    ...bounds,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    closable: true,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'ui-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  try { chatDotWin.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+  try { chatDotWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+  chatDotWin.loadFile(path.join(__dirname, '..', 'renderer', 'chat-dot.html'));
+  chatDotWin.webContents.once('did-finish-load', () => {
+    if (chatDotWin && !chatDotWin.isDestroyed()) {
+      chatDotWin.webContents.send('sp:chat-unread', chatDotState());
+    }
+  });
+  chatDotWin.on('closed', () => { chatDotWin = null; });
+  return chatDotWin;
+}
+
+function closeChatDotWindow() {
+  if (chatDotWin && !chatDotWin.isDestroyed()) chatDotWin.close();
+  chatDotWin = null;
+}
+
+function createChatWindow() {
+  if (chatWin && !chatWin.isDestroyed()) {
+    if (chatWin.isMinimized()) chatWin.restore();
+    chatWin.show();
+    chatWin.focus();
+    clearChatUnread();
+    return chatWin;
+  }
+  chatWin = new BrowserWindow({
+    width: 420,
+    height: 520,
+    minWidth: 300,
+    minHeight: 320,
+    backgroundColor: '#13101f',
+    title: 'Syncplay Chat',
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'ui-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  try { chatWin.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+  try { chatWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+  chatWin.loadFile(path.join(__dirname, '..', 'renderer', 'chat-window.html'));
+  chatWin.webContents.once('did-finish-load', () => {
+    if (chatWin && !chatWin.isDestroyed()) {
+      chatWin.webContents.send('sp:state', uiState());
+    }
+  });
+  chatWin.on('focus', () => { clearChatUnread(); sendChatDotState(); });
+  chatWin.on('show', () => { sendChatDotState(); });
+  chatWin.on('closed', () => {
+    chatWin = null;
+    sendToUi('sp:chat-window-state', chatWindowState());
+    sendChatDotState();
+  });
+  clearChatUnread();
+  sendToUi('sp:chat-window-state', chatWindowState());
+  return chatWin;
+}
+
 function closeChatWindow() {
   if (chatWin && !chatWin.isDestroyed()) chatWin.close();
   chatWin = null;
   sendToUi('sp:chat-window-state', chatWindowState());
+  sendChatDotState();
 }
 
 function toggleChatWindow() {
@@ -607,6 +746,7 @@ function toggleChatWindow() {
       chatWin.restore();
       chatWin.show();
       chatWin.focus();
+      clearChatUnread();
       sendToUi('sp:chat-window-state', chatWindowState());
     } else {
       closeChatWindow();
@@ -865,7 +1005,10 @@ if (!gotLock) {
 
     engine.on('state', () => scheduleUiState());
     engine.on('log', ({ level, message }) => log(level, message));
-    engine.on('chat', (msg) => sendToUi('sp:chat', msg));
+    engine.on('chat', (msg) => {
+      sendToUi('sp:chat', msg);
+      if (!msg || !msg.local) markChatUnread();
+    });
     engine.on('apply', (payload) => {
       if (!sendToActiveFrame('sp:player:apply', payload)) {
         log('warn', 'No active video to apply sync to');
@@ -874,6 +1017,7 @@ if (!gotLock) {
 
     registerIpc();
     createWindow();
+    createChatDotWindow();
 
     setInterval(pruneFrames, 4000);
     setInterval(scheduleUiState, 1000);

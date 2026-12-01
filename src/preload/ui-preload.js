@@ -39,4 +39,5 @@ contextBridge.exposeInMainWorld('syncplay', {
   onFullscreen: subscribe('sp:fullscreen'),
   onFocusUrl: subscribe('sp:focus-url'),
   onChatWindowState: subscribe('sp:chat-window-state'),
+  onChatUnread: subscribe('sp:chat-unread'),
 });
